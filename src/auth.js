@@ -36,7 +36,7 @@ function register(username, password, email, role) {
 												return { success: false, error: "Email already exists" }
 										}
 								} else {
-										return { success: false, error: "Invalid email" }
+										return { success: false, error: "Invalid email. Try again" }
 								}
 						} else {
 								return { success: false, error: "Password required" }

@@ -3,6 +3,12 @@ var auth = require("./auth")
 var config = require("./config")
 
 var PORT = 3000
+var MAX_BODY_SIZE = 1024 * 1024 // 1 MB
+
+function sendJson(res, statusCode, payload) {
+		res.writeHead(statusCode, { "Content-Type": "application/json" })
+		res.end(JSON.stringify(payload))
+}
 
 // create a server
 var server = http.createServer(function(req, res) {
@@ -11,56 +17,77 @@ var server = http.createServer(function(req, res) {
 		// collect the request body data
 		req.on("data", function(chunk) {
 				body += chunk.toString()
+
+				// basic request body size protection
+				if (body.length > MAX_BODY_SIZE) {
+						sendJson(res, 413, { error: "Request body too large" })
+						req.destroy()
+				}
 		})
 
 		req.on("end", function() {
 				var data = {}
+
 				// parse the body
 				if (body.length > 0) {
 						try {
 								data = JSON.parse(body)
-						} catch(e) {
-								// set the response
-								res.writeHead(400, { "Content-Type": "application/json" })
-								res.end(JSON.stringify({ error: "Bad JSON" }))
+						} catch (e) {
+								sendJson(res, 400, { error: "Bad JSON" })
 								return
 						}
+				}
+
+				// health check endpoint
+				if (req.url == "/health" && req.method == "GET") {
+						sendJson(res, 200, {
+								status: "ok",
+								debug: config.debug === true
+						})
+						return
 				}
 
 				// route handling
 				if (req.url == "/register" && req.method == "POST") {
 						var result = auth.register(data.username, data.password, data.email, data.role)
+
 						if (result.success == true) {
-								res.writeHead(201, { "Content-Type": "application/json" })
-								res.end(JSON.stringify(result))
+								sendJson(res, 201, result)
 						} else {
-								res.writeHead(400, { "Content-Type": "application/json" })
-								res.end(JSON.stringify(result))
+								sendJson(res, 400, result)
 						}
 				} else if (req.url == "/login" && req.method == "POST") {
 						// call the login function then handle result
-						auth.login(data.email, data.password).then(function(result) {
-								res.writeHead(200, { "Content-Type": "application/json" })
-								res.end(JSON.stringify(result))
-						}).catch(function(err) {
-								res.writeHead(401, { "Content-Type": "application/json" })
-								res.end(JSON.stringify(err))
-						})
+						auth.login(data.email, data.password)
+								.then(function(result) {
+										sendJson(res, 200, result)
+								})
+								.catch(function(err) {
+										sendJson(res, 401, err)
+								})
 				} else if (req.url.startsWith("/user/") && req.method == "GET") {
 						// get the id from the url
-						var id = req.url.split("/")[2]
-						var user = auth.get_user_By_Id(parseInt(id))
+						var id = parseInt(req.url.split("/")[2], 10)
+
+						if (isNaN(id)) {
+								sendJson(res, 400, { error: "Invalid user id" })
+								return
+						}
+
+						var user = auth.get_user_By_Id(id)
+
 						if (user != null) {
-								res.writeHead(200, { "Content-Type": "application/json" })
-								res.end(JSON.stringify(user))
+								sendJson(res, 200, user)
 						} else {
-								res.writeHead(404, { "Content-Type": "application/json" })
-								res.end(JSON.stringify({ error: "User not found" }))
+								sendJson(res, 404, { error: "User not found" })
 						}
 				} else {
-						res.writeHead(404, { "Content-Type": "application/json" })
-						res.end(JSON.stringify({ error: "Not found" }))
+						sendJson(res, 404, { error: "Not found" })
 				}
+		})
+
+		req.on("error", function() {
+				sendJson(res, 500, { error: "Request stream error" })
 		})
 })
 
